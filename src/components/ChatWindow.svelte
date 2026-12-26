@@ -2828,6 +2828,7 @@
         {chatSettings}
         {decodedMessages}
         {scrollElement}
+        {title}
         on:close={() => codeModeOpen.set(false)}
       />
     {:else}

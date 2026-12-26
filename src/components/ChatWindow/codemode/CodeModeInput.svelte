@@ -1,22 +1,15 @@
 <script>
   import { onMount, onDestroy, createEventDispatcher, tick } from "svelte";
   import { get } from "svelte/store";
-  import { EditorState, Compartment, Prec } from "@codemirror/state";
-  import { EditorView, keymap } from "@codemirror/view";
+  import { EditorState, Prec } from "@codemirror/state";
+  import { EditorView, keymap, Decoration, placeholder } from "@codemirror/view";
   import { basicSetup } from "codemirror";
-  import { oneDark } from "@codemirror/theme-one-dark";
-  import { javascript } from "@codemirror/lang-javascript";
-  import { python } from "@codemirror/lang-python";
-  import { json } from "@codemirror/lang-json";
-  import { html } from "@codemirror/lang-html";
-  import { css } from "@codemirror/lang-css";
-  import { markdown } from "@codemirror/lang-markdown";
-  import { rust } from "@codemirror/lang-rust";
-  import { cpp } from "@codemirror/lang-cpp";
   import { sendMessage } from "$components/ChatWindow/actions";
   import { getChat } from "$lib/stores/messages";
+  import { currentUserDetails } from "$lib/stores/api";
   import { scrollToBottom } from "$lib/utils/scroll";
   import { showAlert } from "$lib/utils/alert";
+  import { renderDeclarativeTemplate } from "$lib/declarative/template";
 
   const dispatch = createEventDispatcher();
 
@@ -25,57 +18,90 @@
   export let messages;
   export let decodedMessages = null;
   export let scrollElement = null;
+  export let title = "";
 
-  const LANGUAGES = [
-    { id: "plain", label: "Plain text", ext: null },
-    { id: "javascript", label: "JavaScript", ext: "js" },
-    { id: "typescript", label: "TypeScript", ext: "ts" },
-    { id: "jsx", label: "JSX / TSX", ext: "tsx" },
-    { id: "python", label: "Python", ext: "py" },
-    { id: "json", label: "JSON", ext: "json" },
-    { id: "html", label: "HTML", ext: "html" },
-    { id: "css", label: "CSS", ext: "css" },
-    { id: "markdown", label: "Markdown", ext: "md" },
-    { id: "rust", label: "Rust", ext: "rs" },
-    { id: "cpp", label: "C / C++", ext: "cpp" },
+  const EXAMPLES = [
+    {
+      id: "greeting",
+      label: "Приветствие",
+      template:
+        'Привет! Сейчас {{ time() }}, {{ date("D MMMM YYYY") }}.\nПишу через декларативные сообщения Max+ ✨',
+    },
+    {
+      id: "pick",
+      label: "Случайный выбор",
+      template:
+        '{{ pick("Сегодня определённо твой день!", "Всё получится — я проверял.", "Отличного настроения! 🌟") }}',
+    },
+    {
+      id: "list",
+      label: "Список дел",
+      template:
+        'Мои планы на сегодня:\n{{#each ["Разобрать входящие", "Написать код", "Отдохнуть"]}}\n{{@number}}. {{this}}\n{{/each}}',
+    },
+    {
+      id: "condition",
+      label: "Условие",
+      template: "{{#if chat}}\nПишу в чат «{{ chat }}».\n{{else}}\nЛичное сообщение.\n{{/if}}",
+    },
+    {
+      id: "plural",
+      label: "Склонения",
+      template: '{{#each [1, 2, 5]}}\n{{this}} {{plural(this, "сообщение", "сообщения", "сообщений")}}\n{{/each}}',
+    },
   ];
 
   let hostEl;
   let view;
-  let language = "typescript";
   let code = "";
+  let preview = "";
+  let previewError = "";
   let sending = false;
+  let exampleId = "";
+  let showHelp = false;
   let lastChatId = chat?.id;
-  const languageCompartment = new Compartment();
 
-  $: hasCode = code.trim().length > 0;
+  $: canSend = !previewError && preview.length > 0;
 
-  function languageExtension(id) {
-    switch (id) {
-      case "javascript":
-        return javascript();
-      case "typescript":
-        return javascript({ typescript: true });
-      case "jsx":
-        return javascript({ typescript: true, jsx: true });
-      case "python":
-        return python();
-      case "json":
-        return json();
-      case "html":
-        return html();
-      case "css":
-        return css();
-      case "markdown":
-        return markdown();
-      case "rust":
-        return rust();
-      case "cpp":
-        return cpp();
-      default:
-        return [];
+  function buildContext() {
+    const details = get(currentUserDetails);
+    const name = details?.names?.[0];
+    const userName = name?.firstName
+      ? `${name.firstName} ${name.lastName || ""}`.trim()
+      : details?.name || "";
+    return {
+      user: userName || "Вы",
+      chat: title || chat?.title || "",
+    };
+  }
+
+  function updatePreview(source) {
+    if (!source.trim()) {
+      preview = "";
+      previewError = "";
+      return;
+    }
+    try {
+      preview = renderDeclarativeTemplate(source, buildContext()).trim();
+      previewError = "";
+    } catch (error) {
+      preview = "";
+      previewError = error?.message || String(error);
     }
   }
+
+  const tagMark = Decoration.mark({ class: "cm-dm-tag" });
+
+  const highlightTags = EditorView.decorations.compute(["doc"], (state) => {
+    const source = state.doc.toString();
+    const ranges = [];
+    const re = /\{\{[\s\S]*?\}\}/g;
+    let match;
+    while ((match = re.exec(source))) {
+      ranges.push(tagMark.range(match.index, match.index + match[0].length));
+    }
+    return Decoration.set(ranges, true);
+  });
 
   const appTheme = EditorView.theme(
     {
@@ -120,14 +146,12 @@
       ".cm-cursor": {
         borderLeftColor: "var(--text-primary, #ffffff)",
       },
-      ".cm-tooltip": {
-        backgroundColor: "var(--bg-surface-elevated, #25262d)",
-        border: "1px solid var(--border-subtle, rgba(255, 255, 255, 0.09))",
-        color: "var(--text-primary, #ffffff)",
+      ".cm-dm-tag": {
+        color: "var(--accent-primary, #4da3ff)",
+        fontWeight: "600",
       },
-      ".cm-panels": {
-        backgroundColor: "var(--bg-surface, #17181c)",
-        color: "var(--text-primary, #ffffff)",
+      ".cm-placeholder": {
+        color: "var(--text-subtle, rgba(255, 255, 255, 0.4))",
       },
     },
     { dark: true }
@@ -152,13 +176,16 @@
         doc: "",
         extensions: [
           basicSetup,
-          oneDark,
           appTheme,
           EditorView.lineWrapping,
-          languageCompartment.of(languageExtension(language)),
+          highlightTags,
           sendKeymap,
+          placeholder("Например: Привет, {{ user }}! Сейчас {{ time() }}."),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) code = update.state.doc.toString();
+            if (update.docChanged) {
+              code = update.state.doc.toString();
+              updatePreview(code);
+            }
           }),
         ],
       }),
@@ -173,41 +200,48 @@
 
   $: if (chat?.id !== lastChatId) {
     lastChatId = chat?.id;
+    resetEditor();
+  }
+
+  function resetEditor() {
     if (view) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "" } });
-      code = "";
       view.focus();
     }
-  }
-
-  function handleLanguageChange() {
-    if (!view) return;
-    view.dispatch({ effects: languageCompartment.reconfigure(languageExtension(language)) });
-    view.focus();
-  }
-
-  function clearEditor() {
-    if (!view) return;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "" } });
     code = "";
+    preview = "";
+    previewError = "";
+  }
+
+  function handleExampleChange() {
+    const example = EXAMPLES.find((item) => item.id === exampleId);
+    exampleId = "";
+    if (!example || !view) return;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: example.template } });
+    view.focus();
   }
 
   async function handleSend() {
     if (sending || !view) return;
-    const text = view.state.doc.toString().trim();
+    let text;
+    try {
+      text = renderDeclarativeTemplate(view.state.doc.toString(), buildContext()).trim();
+    } catch (error) {
+      showAlert(`Ошибка в шаблоне: ${error?.message || error}`);
+      return;
+    }
     if (!text) return;
     sending = true;
     try {
       const targetMessages = (chat?.id != null ? getChat(chat.id)?.messages : null) || messages;
-      const elements = [{ type: "MONOSPACED", from: 0, length: text.length }];
-      await sendMessage(chat, chatSettings, targetMessages, text, null, [], elements, false, null, decodedMessages);
-      clearEditor();
+      await sendMessage(chat, chatSettings, targetMessages, text, null, [], [], false, null, decodedMessages);
+      resetEditor();
       await tick();
       scrollToBottom(scrollElement, false);
-      view.focus();
-    } catch (e) {
-      console.error("[CodeMode] failed to send:", e);
-      showAlert("Не удалось отправить код в чат");
+      view?.focus();
+    } catch (error) {
+      console.error("[CodeMode] failed to send:", error);
+      showAlert("Не удалось отправить сообщение");
     } finally {
       sending = false;
     }
@@ -217,20 +251,9 @@
 <div class="code-mode-area">
   <div class="code-mode-header">
     <span class="code-mode-title">
-      <span class="code-mode-mark">&lt;/&gt;</span>
-      Code mode
+      <span class="code-mode-mark" aria-hidden="true">{'{{ }}'}</span>
+      Декларативные сообщения
     </span>
-    <select
-      class="code-lang"
-      bind:value={language}
-      on:change={handleLanguageChange}
-      aria-label="Язык"
-      title="Подсветка синтаксиса"
-    >
-      {#each LANGUAGES as lang}
-        <option value={lang.id}>{lang.label}</option>
-      {/each}
-    </select>
     <span class="code-mode-spacer"></span>
     <button
       type="button"
@@ -244,15 +267,72 @@
       type="button"
       class="code-btn primary"
       on:click={handleSend}
-      disabled={sending || !hasCode}
+      disabled={sending || !canSend}
       title="Отправить в чат (Ctrl+Enter)"
     >
       {sending ? "Отправка…" : "Отправить"}
     </button>
   </div>
+
+  {#if showHelp}
+    <div class="code-help">
+      <div>
+        <b>Переменные:</b> <code>{'{{ user }}'}</code> — ваше имя; <code>{'{{ chat }}'}</code> — название чата.
+      </div>
+      <div>
+        <b>Функции:</b> <code>{'date("D MMMM YYYY")'}</code>, <code>{'time("HH:mm")'}</code>,
+        <code>{'pick("a", "b")'}</code>, <code>random(1, 100)</code>,
+        <code>{'plural(n, "сообщение", "сообщения", "сообщений")'}</code>, <code>upper(s)</code>,
+        <code>lower(s)</code>, <code>repeat(s, n)</code>, <code>len(x)</code>, <code>{'join(list, ", ")'}</code>.
+      </div>
+      <div>
+        <b>Блоки:</b> <code>{'{{#if условие}}…{{else}}…{{/if}}'}</code>,
+        <code>{'{{#each список}}…{{/each}}'}</code> — внутри доступны <code>this</code>, <code>@number</code>,
+        <code>@index</code>, <code>@first</code>, <code>@last</code>. Комментарий: <code>{'{{! … }}'}</code>.
+        Экранирование: <code>{'\\{{'}</code>.
+      </div>
+    </div>
+  {/if}
+
   <div class="code-editor" bind:this={hostEl}></div>
+
+  <div class="code-preview" class:has-error={Boolean(previewError)}>
+    {#if previewError}
+      <span class="code-preview-label error">Ошибка:</span> {previewError}
+    {:else if preview}
+      <span class="code-preview-label">Отправится в чат:</span>
+      <pre class="code-preview-text">{preview}</pre>
+    {:else}
+      <span class="code-preview-hint">
+        Здесь появится текст, который уйдёт в чат. Попробуйте <code>{'{{ user }}'}</code>,
+        <code>{'{{ chat }}'}</code>, блоки и функции.
+      </span>
+    {/if}
+  </div>
+
   <div class="code-mode-footer">
-    <span>Ctrl+Enter — отправить · Enter — перенос строки</span>
+    <select
+      class="code-examples"
+      bind:value={exampleId}
+      on:change={handleExampleChange}
+      aria-label="Примеры"
+      title="Вставить пример"
+    >
+      <option value="">Примеры…</option>
+      {#each EXAMPLES as example (example.id)}
+        <option value={example.id}>{example.label}</option>
+      {/each}
+    </select>
+    <button
+      type="button"
+      class="code-help-toggle"
+      on:click={() => (showHelp = !showHelp)}
+      title="Подсказка по синтаксису"
+    >
+      {showHelp ? "Скрыть подсказку" : "Подсказка"}
+    </button>
+    <span class="code-mode-spacer"></span>
+    <span class="code-mode-hint">Ctrl+Enter — отправить</span>
     <span>{code.length} симв.</span>
   </div>
 </div>
@@ -306,17 +386,36 @@
     letter-spacing: -0.5px;
   }
 
-  .code-lang {
-    height: 28px;
-    max-width: 150px;
-    padding: 0 8px;
+  .code-examples {
+    height: 24px;
+    max-width: 124px;
+    padding: 0 5px;
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.09));
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--bg-input, #25262d);
     color: var(--text-primary, #ffffff);
-    font-size: 12px;
+    font-size: 11.5px;
     outline: none;
     cursor: pointer;
+  }
+
+  .code-help-toggle {
+    padding: 0 2px;
+    border: none;
+    background: transparent;
+    color: var(--accent-primary, #4da3ff);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .code-help-toggle:hover {
+    text-decoration: underline;
+  }
+
+  .code-mode-hint {
+    white-space: nowrap;
   }
 
   .code-mode-spacer {
@@ -365,15 +464,98 @@
     cursor: default;
   }
 
+  .code-help {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 130px;
+    overflow: auto;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.09));
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--text-muted, rgba(255, 255, 255, 0.64));
+    font-size: 11.5px;
+    line-height: 16px;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .code-help b {
+    color: var(--text-secondary, rgba(255, 255, 255, 0.8));
+    font-weight: 600;
+  }
+
+  .code-help code,
+  .code-preview code {
+    font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    font-size: 11px;
+    color: var(--text-secondary, rgba(255, 255, 255, 0.8));
+    background: rgba(255, 255, 255, 0.06);
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+
   .code-editor {
-    height: 240px;
-    min-height: 120px;
-    max-height: 55vh;
+    height: 150px;
+    min-height: 90px;
+    max-height: 40vh;
     overflow: hidden;
     resize: vertical;
     border-radius: 12px;
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.09));
     background: var(--bg-input, #25262d);
+  }
+
+  .code-preview {
+    min-height: 32px;
+    max-height: 120px;
+    overflow: auto;
+    padding: 7px 10px;
+    border-radius: 10px;
+    border: 1px dashed var(--border-subtle, rgba(255, 255, 255, 0.12));
+    background: rgba(255, 255, 255, 0.025);
+    color: var(--text-primary, #ffffff);
+    font-size: 12.5px;
+    line-height: 17px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .code-preview.has-error {
+    border-color: rgba(255, 82, 82, 0.55);
+    color: #ff8a80;
+    white-space: normal;
+  }
+
+  .code-preview-label {
+    display: inline-block;
+    margin-right: 6px;
+    color: var(--text-subtle, rgba(255, 255, 255, 0.4));
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    text-transform: uppercase;
+  }
+
+  .code-preview-label.error {
+    color: #ff8a80;
+  }
+
+  .code-preview-text {
+    margin: 3px 0 0;
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .code-preview-hint {
+    color: var(--text-subtle, rgba(255, 255, 255, 0.4));
   }
 
   .code-mode-footer {
@@ -391,16 +573,20 @@
       font-size: 12px;
     }
 
+    .code-examples {
+      max-width: 92px;
+    }
+
     .code-btn {
       padding: 0 9px;
       font-size: 12px;
     }
 
     .code-editor {
-      height: 180px;
+      height: 120px;
     }
 
-    .code-mode-footer span:first-child {
+    .code-mode-hint {
       display: none;
     }
   }
