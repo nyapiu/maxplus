@@ -25,29 +25,30 @@
       id: "greeting",
       label: "Приветствие",
       template:
-        'Привет! Сейчас {{ time() }}, {{ date("D MMMM YYYY") }}.\nПишу через декларативные сообщения Max+ ✨',
+        'let\n  now = time "HH:mm";\n  today = date "D MMMM YYYY";\nin "Привет! Сейчас ${now}, ${today}.\\nПишу через декларативные сообщения Max+ ✨"',
     },
     {
       id: "pick",
       label: "Случайный выбор",
       template:
-        '{{ pick("Сегодня определённо твой день!", "Всё получится — я проверял.", "Отличного настроения! 🌟") }}',
+        'let greetings = [\n  "Сегодня определённо твой день!"\n  "Всё получится — я проверял."\n  "Отличного настроения! 🌟"\n]; in pick greetings',
     },
     {
       id: "list",
       label: "Список дел",
       template:
-        'Мои планы на сегодня:\n{{#each ["Разобрать входящие", "Написать код", "Отдохнуть"]}}\n{{@number}}. {{this}}\n{{/each}}',
+        'let\n  items = [\n    "Разобрать входящие"\n    "Написать код"\n    "Отдохнуть"\n  ];\nin "Мои планы на сегодня:\\n" + concatStringsSep "\\n" (map (x: "• ${x}") items)',
     },
     {
       id: "condition",
       label: "Условие",
-      template: "{{#if chat}}\nПишу в чат «{{ chat }}».\n{{else}}\nЛичное сообщение.\n{{/if}}",
+      template: 'if chat != ""\nthen "Пишу в чат «${chat}»."\nelse "Личное сообщение."',
     },
     {
       id: "plural",
       label: "Склонения",
-      template: '{{#each [1, 2, 5]}}\n{{this}} {{plural(this, "сообщение", "сообщения", "сообщений")}}\n{{/each}}',
+      template:
+        'let\n  counts = [ 1 2 5 ];\n  word = n: plural n "сообщение" "сообщения" "сообщений";\nin concatStringsSep "\\n" (map (n: "${toString n} ${word n}") counts)',
     },
   ];
 
@@ -90,15 +91,30 @@
     }
   }
 
-  const tagMark = Decoration.mark({ class: "cm-dm-tag" });
+  const markByKind = {
+    string: Decoration.mark({ class: "cm-dm-string" }),
+    interp: Decoration.mark({ class: "cm-dm-interp" }),
+    keyword: Decoration.mark({ class: "cm-dm-keyword" }),
+    comment: Decoration.mark({ class: "cm-dm-comment" }),
+    number: Decoration.mark({ class: "cm-dm-number" }),
+  };
+
+  const TOKEN_RE =
+    /#[^\n]*|''[\s\S]*?''|"(?:\\.|[^"\\])*"|\$\{[^}]*\}|\b(?:let|in|with|if|then|else|assert|inherit|rec|or|true|false|null)\b|\b\d+(?:\.\d+)?\b/g;
 
   const highlightTags = EditorView.decorations.compute(["doc"], (state) => {
     const source = state.doc.toString();
     const ranges = [];
-    const re = /\{\{[\s\S]*?\}\}/g;
+    TOKEN_RE.lastIndex = 0;
     let match;
-    while ((match = re.exec(source))) {
-      ranges.push(tagMark.range(match.index, match.index + match[0].length));
+    while ((match = TOKEN_RE.exec(source))) {
+      const text = match[0];
+      let kind = "keyword";
+      if (text.startsWith("#")) kind = "comment";
+      else if (text.startsWith('"') || text.startsWith("''")) kind = "string";
+      else if (text.startsWith("${")) kind = "interp";
+      else if (/^[0-9]/.test(text)) kind = "number";
+      ranges.push(markByKind[kind].range(match.index, match.index + text.length));
     }
     return Decoration.set(ranges, true);
   });
@@ -146,9 +162,22 @@
       ".cm-cursor": {
         borderLeftColor: "var(--text-primary, #ffffff)",
       },
-      ".cm-dm-tag": {
-        color: "var(--accent-primary, #4da3ff)",
+      ".cm-dm-string": {
+        color: "#98c379",
+      },
+      ".cm-dm-interp": {
+        color: "#61afef",
+      },
+      ".cm-dm-keyword": {
+        color: "#c678dd",
         fontWeight: "600",
+      },
+      ".cm-dm-comment": {
+        color: "var(--text-subtle, rgba(255, 255, 255, 0.4))",
+        fontStyle: "italic",
+      },
+      ".cm-dm-number": {
+        color: "#d19a66",
       },
       ".cm-placeholder": {
         color: "var(--text-subtle, rgba(255, 255, 255, 0.4))",
@@ -180,7 +209,7 @@
           EditorView.lineWrapping,
           highlightTags,
           sendKeymap,
-          placeholder("Например: Привет, {{ user }}! Сейчас {{ time() }}."),
+          placeholder('Например: "Привет, ${user}! Сейчас " + time "HH:mm"'),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
               code = update.state.doc.toString();
@@ -251,7 +280,7 @@
 <div class="code-mode-area">
   <div class="code-mode-header">
     <span class="code-mode-title">
-      <span class="code-mode-mark" aria-hidden="true">{'{{ }}'}</span>
+      <span class="code-mode-mark" aria-hidden="true">{'${ }'}</span>
       Декларативные сообщения
     </span>
     <span class="code-mode-spacer"></span>
@@ -277,19 +306,24 @@
   {#if showHelp}
     <div class="code-help">
       <div>
-        <b>Переменные:</b> <code>{'{{ user }}'}</code> — ваше имя; <code>{'{{ chat }}'}</code> — название чата.
+        <b>Синтаксис как в Nix:</b> шаблон — одно выражение. <code>{'let x = "мир"; in "Привет, ${x}!"'}</code>;
+        многострочно — <code>''…''</code>; условие — <code>{'if a then "да" else "нет"'}</code>;
+        списки <code>{'[ 1 2 3 ]'}</code>, наборы <code>{'{ a = 1; }'}</code>, функции <code>{'x: x + 1'}</code>,
+        <code>{'a.b or "запасное"'}</code>, <code>{'a ? b'}</code>, <code>{'a // b'}</code>, <code>{'a ++ b'}</code>.
+        Комментарий: <code># …</code>.
       </div>
       <div>
-        <b>Функции:</b> <code>{'date("D MMMM YYYY")'}</code>, <code>{'time("HH:mm")'}</code>,
-        <code>{'pick("a", "b")'}</code>, <code>random(1, 100)</code>,
-        <code>{'plural(n, "сообщение", "сообщения", "сообщений")'}</code>, <code>upper(s)</code>,
-        <code>lower(s)</code>, <code>repeat(s, n)</code>, <code>len(x)</code>, <code>{'join(list, ", ")'}</code>.
+        <b>Переменные:</b> <code>{'${user}'}</code> — ваше имя; <code>{'${chat}'}</code> — название чата.
       </div>
       <div>
-        <b>Блоки:</b> <code>{'{{#if условие}}…{{else}}…{{/if}}'}</code>,
-        <code>{'{{#each список}}…{{/each}}'}</code> — внутри доступны <code>this</code>, <code>@number</code>,
-        <code>@index</code>, <code>@first</code>, <code>@last</code>. Комментарий: <code>{'{{! … }}'}</code>.
-        Экранирование: <code>{'\\{{'}</code>.
+        <b>Функции:</b> <code>{'time "HH:mm"'}</code>, <code>{'date "D MMMM YYYY"'}</code>,
+        <code>{'pick [ "a" "b" ]'}</code>, <code>random 1 100</code>,
+        <code>{'plural n "сообщение" "сообщения" "сообщений"'}</code>, <code>toUpper s</code>,
+        <code>toLower s</code>, <code>trim s</code>, <code>repeat s n</code>, <code>stringLength s</code>,
+        <code>length x</code>, <code>{'concatStringsSep ", " list'}</code>, <code>{'map (x: …) list'}</code>,
+        <code>{'filter (x: …) list'}</code>, <code>range 1 5</code>, <code>toString x</code>,
+        <code>elem x list</code>, <code>head list</code>, <code>tail list</code>, <code>elemAt list i</code>,
+        <code>builtins.stringLength</code>.
       </div>
     </div>
   {/if}
@@ -304,8 +338,8 @@
       <pre class="code-preview-text">{preview}</pre>
     {:else}
       <span class="code-preview-hint">
-        Здесь появится текст, который уйдёт в чат. Попробуйте <code>{'{{ user }}'}</code>,
-        <code>{'{{ chat }}'}</code>, блоки и функции.
+        Здесь появится текст, который уйдёт в чат. Попробуйте <code>{'"Привет, ${user}!"'}</code>
+        или примеры ниже.
       </span>
     {/if}
   </div>
