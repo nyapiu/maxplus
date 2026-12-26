@@ -147,7 +147,6 @@ pub fn run() {
         .plugin(tauri_plugin_biometry::init())
         .plugin(tauri_plugin_addressbook::init())
         .plugin(tauri_plugin_gallery::init())
-        .plugin(tauri_plugin_media_player::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(CamouflageBootPlugin::default());
 
@@ -188,6 +187,7 @@ pub fn run() {
 
     let builder = builder
         .setup(|app| {
+            app.handle().plugin(tauri_plugin_media_player::init())?;
             #[cfg(any(windows, target_os = "linux"))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
