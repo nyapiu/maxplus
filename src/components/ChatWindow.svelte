@@ -86,6 +86,8 @@
   import { activeMedia, activeChatMessages } from "$lib/stores/mediaPlayback";
   import DateSeparator from "$components/ChatWindow/DateSeparator.svelte";
   import Input from "$components/ChatWindow/input/Input.svelte";
+  import CodeModeInput from "$components/ChatWindow/codemode/CodeModeInput.svelte";
+  import { codeModeOpen } from "$lib/stores/codeMode";
   import BotStart from "$components/ChatWindow/BotStart.svelte";
   import StickerPackModal from "$components/ChatWindow/Stickers/StickerPackModal.svelte";
   import EditHistoryModal from "$components/ChatWindow/EditHistoryModal.svelte";
@@ -2819,20 +2821,31 @@
       ></span>
     </button>
   {:else if $chatSettings}
-    <Input
-      bind:this={inputComponent}
-      bind:replyTo
-      bind:editingMessage
-      bind:attachesDropout
-      bind:showStickerPanel
-      {scrollElement}
-      {chat}
-      {messages}
-      {chatSettings}
-      {botCommands}
-      {decodedMessages}
-      on:previewMedia={handleUnsentMediaPreview}
-    />
+    {#if $codeModeOpen}
+      <CodeModeInput
+        {chat}
+        {messages}
+        {chatSettings}
+        {decodedMessages}
+        {scrollElement}
+        on:close={() => codeModeOpen.set(false)}
+      />
+    {:else}
+      <Input
+        bind:this={inputComponent}
+        bind:replyTo
+        bind:editingMessage
+        bind:attachesDropout
+        bind:showStickerPanel
+        {scrollElement}
+        {chat}
+        {messages}
+        {chatSettings}
+        {botCommands}
+        {decodedMessages}
+        on:previewMedia={handleUnsentMediaPreview}
+      />
+    {/if}
   {/if}
 
   {#each $pluginChatFooter as item (item.id)}

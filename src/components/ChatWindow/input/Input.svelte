@@ -3,6 +3,7 @@
   import { platform } from "@tauri-apps/plugin-os";
   import { tick, onMount, onDestroy, createEventDispatcher } from "svelte";
   import { get } from "svelte/store";
+  import { codeModeOpen } from "$lib/stores/codeMode";
   import { pluginOn, pluginOff } from "$lib/plugins/events";
   import { getMountStore } from "$lib/plugins/mount-registry";
   import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
@@ -2494,6 +2495,16 @@
           <span class="mask-icon" style="-webkit-mask-image: url('/icons/attachment.svg'); mask-image: url('/icons/attachment.svg'); width: 22px; height: 22px;"></span>
         </button>
 
+        <button
+          class="button code-mode-btn"
+          type="button"
+          title="Code mode — редактор кода вместо строки ввода"
+          aria-label="Code mode"
+          on:click|stopPropagation={() => codeModeOpen.set(true)}
+        >
+          <span class="code-mode-glyph">&lt;/&gt;</span>
+        </button>
+
         {#each $pluginInputRight as item (item.id)}
           <PluginMountSlot {item} context={{ chat, chatId: chat?.id }} className="plugin-mount-inline plugin-input-right" />
         {/each}
@@ -2829,6 +2840,22 @@
   .attach-toggle-btn.active {
     color: var(--accent-primary, #248bfe);
     background: var(--accent-subtle, rgba(36, 139, 254, 0.12));
+  }
+
+  .code-mode-btn {
+    width: 36px;
+    height: 36px;
+    padding: 4px;
+    margin-left: 2px;
+    color: var(--text-muted, #8e8e93);
+  }
+
+  .code-mode-glyph {
+    font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+    line-height: 1;
   }
 
   .send-button {
